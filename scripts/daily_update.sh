@@ -15,7 +15,7 @@
 #   COMMIT_FAILED / PUSH_FAILED
 #   SUCCESS                 完整更新成功
 #
-# 用法: bash scripts/daily_update.sh [--expect-date YYYY-MM-DD] [--skip-push]
+# 用法: bash scripts/daily_update.sh [--expect-date=YYYY-MM-DD] [--skip-push]
 #   --expect-date 默认今天；补录历史日期时传入目标日期
 #   --skip-push   只更新数据不推送（调试用）
 
@@ -26,7 +26,7 @@ BASE="$(dirname "$SCRIPT_DIR")"
 WECHAT_FETCH="$BASE/../wechat-article-fetcher/scripts/fetch_wechat_ego.py"
 PY_BIN="${PY_BIN:-/Users/ailubo/.workbuddy/binaries/python/versions/3.13.12/bin/python3}"
 
-EXPECT_DATE="$(date +%F)"
+EXPECT_DATE="$("$PY_BIN" -c 'from datetime import datetime, timezone, timedelta; print(datetime.now(timezone(timedelta(hours=8))).date())')"
 SKIP_PUSH=0
 for arg in "$@"; do
   case "$arg" in
@@ -63,7 +63,9 @@ RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/maotai-daily.XXXXXXXX")" ||
 trap 'rm -rf "$RUN_DIR"' EXIT
 
 # ---------- 1. 发现: 专辑页最新文章 ----------
-DISCOVERY_JSON="$(bash "$SCRIPT_DIR/fetch_latest_wechat_album_item.sh" 2>"$RUN_DIR/discovery.err")"
+[[ "$EXPECT_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail DISCOVERY_FAILED "非法期望日期"
+YEAR="${EXPECT_DATE%%-*}"
+DISCOVERY_JSON="$(MAOTAI_ALBUM_YEAR="$YEAR" bash "$SCRIPT_DIR/fetch_latest_wechat_album_item.sh" 2>"$RUN_DIR/discovery.err")"
 if [[ $? -ne 0 ]]; then
   fail DISCOVERY_FAILED "专辑页抓取失败: $(head -3 "$RUN_DIR/discovery.err")"
 fi
@@ -83,12 +85,12 @@ m=re.search(r"(20\d{2})年(\d{1,2})月(\d{1,2})日", t) or re.search(r"(\d{1,2})
 if not m: print(""); sys.exit()
 if len(m.groups())==3: y,mo,d=m.groups()
 else:
-    mo,d=m.groups(); y="2026"
+    mo,d=m.groups(); y=sys.argv[1]
 print(f"{y}-{int(mo):02d}-{int(d):02d}")
-')"
+' "$YEAR")"
 OUT_DATE="$ARTICLE_DAY"
 
-if [[ -z "$ARTICLE_DAY" ]]; then
+if [[ -z "$ARTICLE_DAY" || "${ARTICLE_DAY%%-*}" != "$YEAR" ]]; then
   fail DISCOVERY_FAILED "无法从标题解析日期: $OUT_TITLE"
 fi
 
@@ -142,7 +144,7 @@ OUT_YUANXIANG="$(sed -nE 's/.*原箱: ([0-9]+).*/\1/p' /tmp/daily_parse_out | he
 
 # ---------- 4. 重建报告 ----------
 cd "$BASE" || fail VALIDATION_FAILED "无法进入项目目录"
-"$PY_BIN" regenerate.py >/tmp/daily_regen_out 2>/tmp/daily_regen_err
+"$PY_BIN" regenerate.py "$YEAR" >/tmp/daily_regen_out 2>/tmp/daily_regen_err
 if [[ $? -ne 0 ]]; then
   fail VALIDATION_FAILED "regenerate.py 失败: $(tail -3 /tmp/daily_regen_err)"
 fi
@@ -155,21 +157,21 @@ if [[ $VERIFY_EXIT -ne 0 ]]; then
 fi
 
 # ---------- 6. 精确提交 + 推送 ----------
-# regenerate.py 会重写全部月度 md（每个文件的"数据截止"行都更新），须暂存 2026/*.md 全部，
-# 否则每月会残留 7 个未提交的月度文件（仅暂存当月会漏）。
-git add data.json all_prices.jsonl 2026/*.md "2026总览.md" sources/ 2>/tmp/daily_git_err
+# 只提交本轮数据和对应年度的报告，避免带入其他年份或手工维护的来源。
+outputs=(data.json all_prices.jsonl "$YEAR"/"$YEAR"-[01][0-9].md "${YEAR}总览.md")
+git add -- "${outputs[@]}" 2>/tmp/daily_git_err
 if [[ $? -ne 0 ]]; then
   fail COMMIT_FAILED "git add 失败: $(tail -2 /tmp/daily_git_err)"
 fi
 
-if git diff --cached --quiet; then
+if git diff --cached --quiet -- "${outputs[@]}"; then
   OUT_STATUS="ALREADY_EXISTS"
   echo "INFO: 无暂存变更（数据未变），跳过提交" >&2
   emit
   exit 0
 fi
 
-git commit -m "更新: ${EXPECT_DATE} 散=${OUT_SANPING:-?} 原=${OUT_YUANXIANG:-?}" >/tmp/daily_commit_out 2>/tmp/daily_commit_err
+git commit -m "更新: ${EXPECT_DATE} 散=${OUT_SANPING:-?} 原=${OUT_YUANXIANG:-?}" -m "- 按今日酒价原文更新全品类数据与本年度月报、总览" --only -- "${outputs[@]}" >/tmp/daily_commit_out 2>/tmp/daily_commit_err
 if [[ $? -ne 0 ]]; then
   fail COMMIT_FAILED "git commit 失败: $(tail -2 /tmp/daily_commit_err)"
 fi

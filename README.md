@@ -1,6 +1,6 @@
 # maotai-prices — 飞天茅台散瓶批价追踪
 
-> AI agent 操作手册。2026 年 219 数据点 + 2025 年历史数据，来源今日酒价公众号（截至 2026-08-12）。数据统计以 `scripts/verify_data.py` 实测为准，勿手填。
+> AI agent 操作手册。每日更新源为今日酒价公众号。数据统计以 `scripts/verify_data.py` 实测为准，勿手填。
 
 > **2026-10-31 修复**：9 月 28 日已按公众号原文及前后日全品类连续性核实补齐，保留原表头 9 月 27 日与发布日归属依据。旧 LRN-20260928-001 的“待裁决”是当时状态，最新处置见[原文核验与修复记录](sources/2026-09-28-review/README.md)。例行缺口核查默认截至北京时间昨天；今天未收录输出 `pending_today=1`，不触发历史缺口 GAPS。晚检未发布、抓取或解析失败的既有告警继续执行。
 
@@ -10,8 +10,8 @@
 
 | 文件 | 格式 | 用途 | 何时修改 |
 |------|------|------|---------|
-| `data.json` | JSON | 2026 茅台价格（219点），默认年份 | 每日追加 |
-| `all_prices.jsonl` | JSONL | 2026 全品类酒价（34785行） | 每日追加 |
+| `data.json` | JSON | 2026 年起的连续茅台价格 | 每日追加 |
+| `all_prices.jsonl` | JSONL | 2026 年起的连续全品类酒价 | 每日追加 |
 | `data-2021.json` | JSON | 2021 茅台价格（10点；OCR核心价） | 历史回填 |
 | `all_prices-2021.jsonl` | JSONL | 2021 全品类酒价（1880行；布局感知OCR补入） | 历史回填 |
 | `core_prices-2021-ocr.jsonl` | JSONL | 2021 OCR 核心飞天行（复核用） | 历史回填 |
@@ -63,11 +63,13 @@
 ## 命名约定
 
 ```
-当前年：  data.json, all_prices.jsonl, state.json
+连续日更：data.json, all_prices.jsonl
 特定年：  data-YYYY.json, all_prices-YYYY.jsonl, state-YYYY.json
 ```
 
-所有输出文件由 `--year` 参数自动推导，不需要手工指定文件名。
+日更按北京时间选年度合集。每年从「今日酒价」首篇文末核验合集，维护 `scripts/fetch_latest_wechat_album_item.sh` 的年份映射。未配置时报发现失败。月报写到对应年度目录，年度总览分开生成。
+
+[2027 年首篇](https://mp.weixin.qq.com/s/v0qyIYdrWYvyDBlTOZQpig)收录于[2027年酒价](https://mp.weixin.qq.com/mp/appmsgalbum?__biz=Mzk0NzI1MjY4Ng==&action=getalbum&album_id=4850392056835735555)。1 月 1 日主报价仍为 26 年飞天。取 53 度 500ml 同年款散、原两行，在当年款首次出现前沿用上年款。缺一行、同款价格冲突、当年款已收录后消失均拒收。2027 年起年款写入 vintage 和备注。
 
 ## 2025 数据频率
 

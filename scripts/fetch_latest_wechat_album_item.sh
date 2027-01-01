@@ -9,7 +9,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FETCH="$SCRIPT_DIR/../../wechat-article-fetcher/scripts/fetch_wechat_ego.py"
-ALBUM_URL='https://mp.weixin.qq.com/mp/appmsgalbum?__biz=Mzk0NzI1MjY4Ng==&action=getalbum&album_id=4328328528879271941&scene=126#wechat_redirect'
+# 每年使用已核实的「今日酒价」年度合集。旧合集无新文章不能证明新年停更。
+YEAR="${MAOTAI_ALBUM_YEAR:-$(/usr/bin/python3 -c 'from datetime import datetime, timezone, timedelta; print(datetime.now(timezone(timedelta(hours=8))).year)')}"
+case "$YEAR" in
+  2026) ALBUM_ID=4328328528879271941 ;;
+  2027) ALBUM_ID=4850392056835735555 ;;
+  *) echo "未配置或未核实今日酒价 ${YEAR} 年合集，请核对该公众号当年文章所属合集；不能据旧合集判断未发。" >&2; exit 1 ;;
+esac
+ALBUM_URL="https://mp.weixin.qq.com/mp/appmsgalbum?__biz=Mzk0NzI1MjY4Ng==&action=getalbum&album_id=${ALBUM_ID}&scene=126#wechat_redirect"
 TASK_LOCK_DIR="${TASK_LOCK_DIR:-${TMPDIR:-/tmp}/maotai-daily-playwright.lock}"
 TASK_LOCK_EMPTY_STALE_SECONDS="${TASK_LOCK_EMPTY_STALE_SECONDS:-60}"
 TASK_LOCK_HELD=0

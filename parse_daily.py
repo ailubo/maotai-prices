@@ -3,7 +3,7 @@
 
 Hardening (2026-08-12, per codex audit P0-4/P0-5):
 - Article date must be exact & explicit: NEVER fall back to "today".
-- Core prices (26年飞天散/原) must be integers in a sane range.
+- Core prices (主流年份飞天散/原) must be integers in a sane range.
 - Product count must meet a recent baseline; known core products must exist.
 - data.json + all_prices.jsonl updated atomically (temp file + os.replace).
 - Exit codes: 0 = written, 1 = validation failed (nothing written), 2 = article date mismatch.
@@ -15,15 +15,14 @@ import re
 import sys
 import tempfile
 from html.parser import HTMLParser
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 MD_PATH = os.environ.get('MAOTAI_MD_PATH', os.path.join('/tmp', 'baoyu_today.md'))
-# Expected article date; if unset, we require the article itself to carry a valid 2026 date.
+# Expected article date; if unset, we require the article itself to carry a valid date in the tracking period.
 EXPECT_DATE = os.environ.get('MAOTAI_EXPECT_DATE', '')
 SANITY_RANGE = (1000, 6000)      # core price sanity band (元/瓶)
 MIN_PRODUCTS = 50                # minimum product rows per article (baseline)
-REQUIRED_PRODUCTS = ['26年飞天(散)', '26年飞天(原)']
 GUIDE_PRICE = 1639  # 2026-07-18 起官方零售指导价上调至 1639（i茅台线上价口径），红线并轨
 
 # --- HTML table parsing (td-level, brand header in first row) ---
@@ -138,11 +137,6 @@ def extract_products(rows):
     return brand, products
 
 
-def to_int(v):
-    m = re.match(r'^\s*(\d+(?:\.\d+)?)', str(v))
-    return int(float(m.group(1))) if m else None
-
-
 def article_date(md_path):
     """Extract the article's own date. Returns None if not found."""
     with open(md_path, 'r', encoding='utf-8') as f:
@@ -164,8 +158,13 @@ def main():
     if adate is None:
         print('FAIL: 正文中找不到发布日期 (4位年份+月+日)，禁止落盘', file=sys.stderr)
         sys.exit(1)
-    if not adate.startswith('2026-'):
-        print(f'FAIL: 正文日期非2026年: {adate}，禁止落盘', file=sys.stderr)
+    try:
+        day = date.fromisoformat(adate)
+    except ValueError:
+        print(f'FAIL: 无效正文日期 {adate}', file=sys.stderr)
+        sys.exit(1)
+    if not date(2026, 1, 1) <= day <= datetime.now(timezone(timedelta(hours=8))).date():
+        print(f'FAIL: 正文日期超出跟踪期: {adate}，禁止落盘', file=sys.stderr)
         sys.exit(1)
     if EXPECT_DATE and adate != EXPECT_DATE:
         print(f'FAIL: 正文日期 {adate} != 期望日期 {EXPECT_DATE}，禁止落盘', file=sys.stderr)
@@ -174,11 +173,19 @@ def main():
 
     # 2. Parse all tables
     all_products = []
+    # 元旦文章仍可能只报上年酒。不得用不同年款凑成一对，或在新年款上线后退回。
+    vintages = (day.year, day.year - 1)
+    core = {year: {f'{year % 100:02d}年飞天({kind})': set() for kind in ('散', '原')}
+            for year in vintages}
     seen = set()
     for rows in parse_tables(MD_PATH):
         brand, products = extract_products(rows)
         for p in products:
             key = (brand or '其他', p['name'], p['spec'])
+            if brand == '茅台' and p['spec'] == '53度/500ml':
+                for pair in core.values():
+                    if p['name'] in pair:
+                        pair[p['name']].add(p['today'])
             if key not in seen:
                 seen.add(key)
                 all_products.append({**p, 'brand': brand or '其他'})
@@ -186,27 +193,20 @@ def main():
     print(f'Parsed {len(all_products)} products')
 
     # 3. Core price validation (hard gate)
-    sanping = None
-    yuanxiang = None
-    for p in all_products:
-        if p['name'] == '26年飞天(散)':
-            sanping = to_int(p['today'])
-        if p['name'] == '26年飞天(原)':
-            yuanxiang = to_int(p['today'])
-
     errors = []
-    if sanping is None:
-        errors.append('核心产品缺失: 26年飞天(散)')
-    elif not (SANITY_RANGE[0] <= sanping <= SANITY_RANGE[1]):
-        errors.append(f'散瓶价格越界: {sanping} 不在 {SANITY_RANGE} 区间')
-    if yuanxiang is None:
-        errors.append('核心产品缺失: 26年飞天(原)')
-    elif not (SANITY_RANGE[0] <= yuanxiang <= SANITY_RANGE[1]):
-        errors.append(f'原箱价格越界: {yuanxiang} 不在 {SANITY_RANGE} 区间')
-
-    for req in REQUIRED_PRODUCTS:
-        if not any(p['name'] == req for p in all_products):
-            errors.append(f'已知核心产品缺失: {req}')
+    prices = []
+    vintage = day.year
+    if day.year > 2026 and not any(core[day.year].values()):
+        vintage -= 1
+    for name, quotes in core[vintage].items():
+        if len(quotes) != 1:
+            errors.append(f'核心产品缺失或报价冲突: {name} 53度/500ml')
+            continue
+        raw = next(iter(quotes))
+        if not re.fullmatch(r'[0-9]{4}', raw) or not SANITY_RANGE[0] <= int(raw) <= SANITY_RANGE[1]:
+            errors.append(f'{name} 今日行情不是有效整数报价')
+            continue
+        prices.append(int(raw))
 
     if len(all_products) < MIN_PRODUCTS:
         errors.append(f'产品数过少: {len(all_products)} < 基线 {MIN_PRODUCTS}')
@@ -215,6 +215,7 @@ def main():
         print('FAIL: ' + '; '.join(errors), file=sys.stderr)
         sys.exit(1)
 
+    sanping, yuanxiang = prices
     print(f'散瓶: {sanping}, 原箱: {yuanxiang}, 产品数: {len(all_products)}')
 
     # 4. Load data.json (dict structure), build in-memory candidates
@@ -228,6 +229,12 @@ def main():
         print(f'Date {adate} already exists in data.json, skipping')
         sys.exit(0)
 
+    if vintage < day.year and any(
+            row['date'][:4] == adate[:4] and row['date'] < adate
+            and row.get('vintage') == day.year for row in data['prices']):
+        print('FAIL: 当年飞天已有报价，禁止自动回退到上年酒', file=sys.stderr)
+        sys.exit(1)
+
     signal = '🔴' if sanping < GUIDE_PRICE else ('🟡' if sanping <= 1800 else '🟢')
     entry = {
         'date': adate,
@@ -236,7 +243,8 @@ def main():
         'source': '今日酒价',
         'guide_price': GUIDE_PRICE,
         'signal': signal,
-        'note': '',
+        'vintage': vintage,
+        'note': f'{vintage}年飞天，53度/500ml',
     }
     new_prices = sorted(data['prices'] + [entry], key=lambda p: p['date'])
     new_data = dict(data)

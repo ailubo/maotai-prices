@@ -122,8 +122,13 @@ def fmt(v):
  
 
 # 按月分组
+report_year = sys.argv[1] if len(sys.argv) > 1 else _latest_date[:4]
+annual = [p for p in data['prices'] if p['date'][:4] == report_year]
+if not annual:
+    raise ValueError('缺少该年度批价')
+os.makedirs(os.path.join(BASE, report_year), exist_ok=True)
 months = {}
-for p in data['prices']:
+for p in annual:
     m = p['date'][:7]
     months.setdefault(m, []).append(p)
 
@@ -135,7 +140,7 @@ for m in sorted(months):
     # 当月指导价（取第一个数据点的指导价）
     gp = months[m][0]['guide_price']
     lines.append(f'> 指导价: ¥{gp} | 🔴=低于指导价 | 🟡=指导价~1800 | 🟢=>1800')
-    lines.append(f'> 数据截止: {_latest_date} | 当月收录 {len(months[m])} 个数据点')
+    lines.append(f'> 数据截止: {annual[-1]["date"]} | 当月收录 {len(months[m])} 个数据点')
     lines.append('')
     lines.append('| 日期 | 散瓶 | 原箱 | 指导价 | 信号 | 来源 |')
     lines.append('|------|------|------|--------|:--:|------|')
@@ -150,23 +155,23 @@ for m in sorted(months):
         src = p['source'][:15]
         lines.append(f'| {d} | {sp} | {yx} | ¥{gp_f} | {sig} | {src} |')
     
-    fp = f'{BASE}/2026/{m}.md'
+    fp = f'{BASE}/{report_year}/{m}.md'
     with open(fp, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines))
     print(f'  {m}.md ({len(months[m])} rows)')
 
 # === 重新生成年度对比表（和月度格式统一） ===
 lines = []
-lines.append('# 2026年飞天茅台批价总览')
+lines.append(f'# {report_year}年飞天茅台批价总览')
 lines.append('')
 lines.append('> 🔴=低于当期指导价 | 🟡=指导价~1800 | 🟢=>1800')
-lines.append('> 指导价: ¥1,499 (1/1~3/30) → ¥1,539 (3/31起)')
+lines.append('> 各日指导价见表内对应列')
 lines.append('> ★=散瓶+原箱配对 | ⚠️=推算')
 lines.append('')
 lines.append('| 日期 | 散瓶 | 原箱 | 指导价 | 信号 | 来源 | 备注 |')
 lines.append('|------|------|------|--------|:--:|------|------|')
 
-for p in data['prices']:
+for p in annual:
     d = p['date'][-5:]
     sp = fmt(p['sanping'])
     yx = fmt(p['yuanxiang'])
@@ -176,6 +181,6 @@ for p in data['prices']:
     note = p.get('note', '')[:25]
     lines.append(f'| {d} | {sp} | {yx} | ¥{gp_f} | {sig} | {src} | {note} |')
 
-with open(f'{BASE}/2026总览.md', 'w', encoding='utf-8') as f:
+with open(f'{BASE}/{report_year}总览.md', 'w', encoding='utf-8') as f:
     f.write('\n'.join(lines))
-print('2026总览.md regenerated')
+print(f'{report_year}总览.md regenerated')
